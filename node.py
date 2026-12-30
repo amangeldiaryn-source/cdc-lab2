@@ -13,6 +13,7 @@ PEERS = os.environ["PEERS"].split(",")
 
 # Server state
 lamport = 0
+vc = {NODE_ID: 0}
 messages = []
 received_ids = set()
 lock = threading.Lock()
@@ -49,12 +50,14 @@ def say(text):
 
     with lock:
         lamport += 1
+        vc[NODE_ID] = vc.get(NODE_ID, 0) + 1
 
         message = {
             "id": str(uuid.uuid4()),
             "text": text,
             "from": NODE_ID,
-            "lamport": lamport
+            "lamport": lamport,
+            "vc": vc.copy()
         }
 
         messages.append(message)
@@ -75,8 +78,14 @@ def receive(message):
 
         lamport = max(lamport, message["lamport"]) + 1
 
+        for node, count in message["vc"].items():
+            vc[node] = max(vc.get(node, 0), count)
+
+        vc[NODE_ID] = vc.get(NODE_ID, 0) + 1
+
         received_ids.add(message["id"])
         messages.append(message)
+
 
 
 class Handler(BaseHTTPRequestHandler):
