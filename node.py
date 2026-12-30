@@ -14,6 +14,8 @@ PEERS = os.environ["PEERS"].split(",")
 # Server state
 lamport = 0
 vc = {NODE_ID: 0}
+seen = {}
+pending = {}
 messages = []
 received_ids = set()
 lock = threading.Lock()
@@ -57,34 +59,69 @@ def say(text):
             "text": text,
             "from": NODE_ID,
             "lamport": lamport,
-            "vc": vc.copy()
+            "vc": vc.copy(),
+            "seen": seen.copy()
         }
 
         messages.append(message)
         received_ids.add(message["id"])
 
+        seen[NODE_ID] = seen.get(NODE_ID, 0) + 1
+
         for peer in PEERS:
             outbox[peer].put(message)
 
+        deliver_pending()
+
     return message
 
+def can_deliver(message):
+    for node, count in message["seen"].items():
+        if seen.get(node, 0) < count:
+            return False
 
-def receive(message):
+    return True
+
+def deliver_pending():
     global lamport
 
+    while True:
+        delivered = False
+
+        for message_id, message in list(pending.items()):
+
+            if not can_deliver(message):
+                continue
+
+            lamport = max(lamport, message["lamport"]) + 1
+
+            for node, count in message["vc"].items():
+                vc[node] = max(vc.get(node, 0), count)
+
+            vc[NODE_ID] = vc.get(NODE_ID, 0) + 1
+
+            sender = message["from"]
+            seen[sender] = seen.get(sender, 0) + 1
+
+            messages.append(message)
+            received_ids.add(message_id)
+
+            del pending[message_id]
+            delivered = True
+
+        if not delivered:
+            break
+
+def receive(message):
     with lock:
-        if message["id"] in received_ids:
+        message_id = message["id"]
+
+        if message_id in received_ids:
             return
 
-        lamport = max(lamport, message["lamport"]) + 1
+        pending.setdefault(message_id, message)
 
-        for node, count in message["vc"].items():
-            vc[node] = max(vc.get(node, 0), count)
-
-        vc[NODE_ID] = vc.get(NODE_ID, 0) + 1
-
-        received_ids.add(message["id"])
-        messages.append(message)
+        deliver_pending()
 
 
 
